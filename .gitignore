@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Database
+*.db
+*.db-journal
+
+# Env
+.env
+
+# Build
+dist/
+
+# Logs
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.claude/
