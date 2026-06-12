@@ -3,6 +3,7 @@ import cors from 'cors';
 import productsRouter from './routes/products.js';
 import categoriesRouter from './routes/categories.js';
 import suppliersRouter from './routes/suppliers.js';
+import movementsRouter from './routes/movements.js';
 
 const app = express();
 
@@ -16,5 +17,6 @@ app.get('/api/health', (req, res) => {
 app.use('/api/products', productsRouter);
 app.use('/api/categories', categoriesRouter);
 app.use('/api/suppliers', suppliersRouter);
+app.use('/api/movements', movementsRouter);
 
 export default app;
