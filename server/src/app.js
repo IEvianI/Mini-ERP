@@ -4,6 +4,7 @@ import productsRouter from './routes/products.js';
 import categoriesRouter from './routes/categories.js';
 import suppliersRouter from './routes/suppliers.js';
 import movementsRouter from './routes/movements.js';
+import statsRouter from './routes/stats.js';
 
 const app = express();
 
@@ -18,5 +19,6 @@ app.use('/api/products', productsRouter);
 app.use('/api/categories', categoriesRouter);
 app.use('/api/suppliers', suppliersRouter);
 app.use('/api/movements', movementsRouter);
+app.use('/api/stats', statsRouter);
 
 export default app;
