@@ -1,5 +1,6 @@
 import { Routes, Route } from 'react-router-dom';
 import Layout from './components/Layout.jsx';
+import Products from './pages/Products.jsx';
 
 function Home() {
   return (
@@ -17,6 +18,7 @@ export default function App() {
     <Routes>
       <Route path="/" element={<Layout />}>
         <Route index element={<Home />} />
+        <Route path="produits" element={<Products />} />
       </Route>
     </Routes>
   );
