@@ -4,6 +4,7 @@ import Products from './pages/Products.jsx';
 import ProductForm from './pages/ProductForm.jsx';
 import Categories from './pages/Categories.jsx';
 import Suppliers from './pages/Suppliers.jsx';
+import Movements from './pages/Movements.jsx';
 
 function Home() {
   return (
@@ -26,6 +27,7 @@ export default function App() {
         <Route path="produits/:id/modifier" element={<ProductForm />} />
         <Route path="categories" element={<Categories />} />
         <Route path="fournisseurs" element={<Suppliers />} />
+        <Route path="mouvements" element={<Movements />} />
       </Route>
     </Routes>
   );
