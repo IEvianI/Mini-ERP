@@ -50,6 +50,12 @@ router.post('/', (req, res) => {
 
   const delta = type === 'OUT' ? -qty : qty;
 
+  if (product.quantity + delta < 0) {
+    return res.status(400).json({
+      error: `Stock insuffisant : il reste ${product.quantity} unité(s) de « ${product.name} »`,
+    });
+  }
+
   db.exec('BEGIN');
   try {
     db.prepare('UPDATE products SET quantity = quantity + ? WHERE id = ?').run(delta, product.id);
