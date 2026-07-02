@@ -30,6 +30,17 @@ export default function Orders() {
     }
   }
 
+  async function handleReceive(order) {
+    if (!window.confirm(`Réceptionner la commande ${order.reference} ? Le stock sera mis à jour.`)) return;
+    try {
+      await api.post(`/orders/${order.id}/receive`);
+      setSelected(null);
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function handleCancel(order) {
     if (!window.confirm(`Annuler la commande ${order.reference} ?`)) return;
     try {
@@ -149,6 +160,9 @@ export default function Orders() {
             <div className="form-actions">
               <button className="btn btn-danger" onClick={() => handleCancel(selected)}>
                 Annuler la commande
+              </button>
+              <button className="btn btn-primary" onClick={() => handleReceive(selected)}>
+                Réceptionner
               </button>
             </div>
           )}

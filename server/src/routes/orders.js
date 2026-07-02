@@ -85,6 +85,37 @@ router.post('/', (req, res) => {
   }
 });
 
+// Réceptionne une commande : le stock de chaque produit est incrémenté
+// et un mouvement d'entrée est créé pour garder la traçabilité
+router.post('/:id/receive', (req, res) => {
+  const order = getOrderWithLines(Number(req.params.id));
+  if (!order) return res.status(404).json({ error: 'Commande introuvable' });
+  if (order.status !== 'PENDING') {
+    return res.status(400).json({ error: 'Seule une commande en attente peut être réceptionnée' });
+  }
+
+  db.exec('BEGIN');
+  try {
+    const updateStock = db.prepare('UPDATE products SET quantity = quantity + ? WHERE id = ?');
+    const insertMovement = db.prepare(
+      "INSERT INTO movements (product_id, type, quantity, reason) VALUES (?, 'IN', ?, ?)"
+    );
+    for (const line of order.lines) {
+      updateStock.run(line.quantity, line.product_id);
+      insertMovement.run(line.product_id, line.quantity, `Réception commande ${order.reference}`);
+    }
+    db.prepare(
+      "UPDATE orders SET status = 'RECEIVED', received_at = datetime('now') WHERE id = ?"
+    ).run(order.id);
+    db.exec('COMMIT');
+
+    res.json(getOrderWithLines(order.id));
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+});
+
 // Annule une commande en attente
 router.post('/:id/cancel', (req, res) => {
   const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(req.params.id));
