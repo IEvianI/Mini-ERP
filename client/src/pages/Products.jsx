@@ -58,6 +58,9 @@ export default function Products() {
           <div className="subtitle">{products.length} produit(s)</div>
         </div>
         <div className="header-actions">
+          <a href="/api/products/export/csv" className="btn btn-secondary" download>
+            Exporter en CSV
+          </a>
           <Link to="/produits/nouveau" className="btn btn-primary">+ Nouveau produit</Link>
         </div>
       </div>

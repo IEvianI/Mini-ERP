@@ -33,6 +33,29 @@ router.get('/', (req, res) => {
   res.json(rows);
 });
 
+// Export CSV du catalogue (séparateur ; pour Excel FR)
+router.get('/export/csv', (req, res) => {
+  const rows = db.prepare(`${SELECT_PRODUCT} ORDER BY p.sku`).all();
+
+  const escape = (value) => {
+    const str = value == null ? '' : String(value);
+    return /[";\n]/.test(str) ? `"${str.replaceAll('"', '""')}"` : str;
+  };
+
+  const header = ['Référence', 'Nom', 'Catégorie', 'Fournisseur', 'Prix achat HT', 'Prix vente TTC', 'Quantité', 'Seuil alerte'];
+  const lines = rows.map((p) =>
+    [p.sku, p.name, p.category_name, p.supplier_name, p.purchase_price, p.sale_price, p.quantity, p.alert_threshold]
+      .map(escape)
+      .join(';')
+  );
+  // BOM pour que Excel détecte l'UTF-8
+  const csv = '﻿' + [header.join(';'), ...lines].join('\r\n');
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="produits.csv"');
+  res.send(csv);
+});
+
 router.get('/:id', (req, res) => {
   const row = db.prepare(`${SELECT_PRODUCT} WHERE p.id = ?`).get(Number(req.params.id));
   if (!row) return res.status(404).json({ error: 'Produit introuvable' });
