@@ -34,7 +34,8 @@ export function formatPrice(value) {
 
 export function formatDate(value) {
   if (!value) return '—';
-  return new Date(value.replace(' ', 'T')).toLocaleDateString('fr-FR', {
+  // SQLite stocke les dates en UTC : le suffixe Z permet la conversion en heure locale
+  return new Date(value.replace(' ', 'T') + 'Z').toLocaleDateString('fr-FR', {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
