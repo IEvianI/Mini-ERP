@@ -34,8 +34,10 @@ export function formatPrice(value) {
 
 export function formatDate(value) {
   if (!value) return '—';
-  // SQLite stocke les dates en UTC : le suffixe Z permet la conversion en heure locale
-  return new Date(value.replace(' ', 'T') + 'Z').toLocaleDateString('fr-FR', {
+  // Postgres renvoie des timestamps ISO (avec fuseau) ; l'ancien format
+  // SQLite « YYYY-MM-DD HH:MM:SS » (UTC implicite) reste géré par sécurité
+  const iso = value.includes('T') ? value : value.replace(' ', 'T') + 'Z';
+  return new Date(iso).toLocaleDateString('fr-FR', {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
