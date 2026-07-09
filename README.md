@@ -16,13 +16,13 @@ Application web de gestion de stocks : catalogue produits, mouvements de stock, 
 | Côté | Techno |
 |---|---|
 | Frontend | React 19 + Vite, React Router |
-| Backend | Node.js / Express |
-| Base de données | SQLite via le module natif `node:sqlite` (zéro dépendance native) |
+| Backend | Node.js / Express (fonctions serverless sur Vercel) |
+| Base de données | PostgreSQL — Supabase en production, [PGlite](https://pglite.dev) (Postgres embarqué) en local et pour les tests |
 | Tests | `node --test` + Supertest |
 
 ## Prérequis
 
-- Node.js **24 ou plus** (le projet utilise le module natif `node:sqlite`)
+- Node.js **24 ou plus**
 
 ## Installation
 
@@ -42,6 +42,8 @@ npm install
 npm run dev    # interface sur http://localhost:5173
 ```
 
+Aucune base à installer en local : sans `DATABASE_URL`, le serveur utilise PGlite, un Postgres embarqué persistant dans `server/data/pglite`. Pour cibler une vraie base Postgres, copier `server/.env.example` vers `server/.env` et renseigner `DATABASE_URL`.
+
 Le frontend proxifie les appels `/api` vers le backend (voir `client/vite.config.js`).
 
 ## Tests
@@ -51,7 +53,17 @@ cd server
 npm test
 ```
 
-Les tests d'intégration couvrent le CRUD produits, les règles de gestion des mouvements (stock insuffisant, types invalides) et le cycle de vie complet d'une commande fournisseur. Ils tournent sur une base SQLite en mémoire.
+Les tests d'intégration couvrent le CRUD produits, les règles de gestion des mouvements (stock insuffisant, types invalides) et le cycle de vie complet d'une commande fournisseur. Ils tournent sur une base Postgres embarquée (PGlite) en mémoire — aucun service externe requis.
+
+## Déploiement
+
+Le projet se déploie sur Vercel : le frontend est buildé depuis `client/`, l'API Express est exposée en fonction serverless (`api/index.js`), et les données vivent dans un Postgres managé (Supabase).
+
+1. Créer un projet Postgres (Supabase → chaîne « Transaction pooler »)
+2. Déclarer `DATABASE_URL` dans les variables d'environnement Vercel
+3. Déployer, puis initialiser les données : `DATABASE_URL=... npm run seed` depuis `server/`
+
+Le schéma est créé automatiquement au premier démarrage.
 
 ## API
 
@@ -71,6 +83,7 @@ Les tests d'intégration couvrent le CRUD produits, les règles de gestion des m
 ## Structure du projet
 
 ```
+├── api/             # Point d'entrée serverless Vercel (expose l'app Express)
 ├── client/          # Frontend React (Vite)
 │   └── src/
 │       ├── components/   # Layout, Modal
@@ -78,7 +91,7 @@ Les tests d'intégration couvrent le CRUD produits, les règles de gestion des m
 └── server/          # API Express
     ├── src/
     │   ├── routes/       # Un routeur par ressource
-    │   ├── db.js         # Connexion + schéma SQLite
+    │   ├── db.js         # Couche Postgres (pg / PGlite) + schéma
     │   └── seed.js       # Données de démonstration
     └── tests/            # Tests d'intégration
 ```
