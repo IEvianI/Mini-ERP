@@ -1,48 +1,52 @@
 import { Router } from 'express';
-import db from '../db.js';
+import { query, withTransaction } from '../db.js';
+import { asyncHandler } from '../utils.js';
 
 const router = Router();
 
 const SELECT_ORDER = `
   SELECT o.*, s.name AS supplier_name,
-    (SELECT COUNT(*) FROM order_lines l WHERE l.order_id = o.id) AS line_count,
-    (SELECT COALESCE(SUM(l.quantity * l.unit_price), 0) FROM order_lines l WHERE l.order_id = o.id) AS total
+    (SELECT COUNT(*)::int FROM order_lines l WHERE l.order_id = o.id) AS line_count,
+    (SELECT COALESCE(SUM(l.quantity * l.unit_price), 0)::float FROM order_lines l WHERE l.order_id = o.id) AS total
   FROM orders o
   LEFT JOIN suppliers s ON s.id = o.supplier_id
 `;
 
-function getOrderWithLines(id) {
-  const order = db.prepare(`${SELECT_ORDER} WHERE o.id = ?`).get(id);
+async function getOrderWithLines(id) {
+  const { rows } = await query(`${SELECT_ORDER} WHERE o.id = $1`, [id]);
+  const order = rows[0];
   if (!order) return null;
-  order.lines = db.prepare(`
+  const lines = await query(`
     SELECT l.*, p.name AS product_name, p.sku AS product_sku
     FROM order_lines l
     JOIN products p ON p.id = l.product_id
-    WHERE l.order_id = ?
+    WHERE l.order_id = $1
     ORDER BY l.id
-  `).all(id);
+  `, [id]);
+  order.lines = lines.rows;
   return order;
 }
 
-router.get('/', (req, res) => {
+router.get('/', asyncHandler(async (req, res) => {
   const { status } = req.query;
-  const where = status ? 'WHERE o.status = ?' : '';
+  const where = status ? 'WHERE o.status = $1' : '';
   const params = status ? [String(status)] : [];
-  const rows = db.prepare(`${SELECT_ORDER} ${where} ORDER BY o.created_at DESC, o.id DESC`).all(...params);
+  const { rows } = await query(`${SELECT_ORDER} ${where} ORDER BY o.created_at DESC, o.id DESC`, params);
   res.json(rows);
-});
+}));
 
-router.get('/:id', (req, res) => {
-  const order = getOrderWithLines(Number(req.params.id));
+router.get('/:id', asyncHandler(async (req, res) => {
+  const order = await getOrderWithLines(Number(req.params.id));
   if (!order) return res.status(404).json({ error: 'Commande introuvable' });
   res.json(order);
-});
+}));
 
 // Crée une commande fournisseur avec ses lignes
-router.post('/', (req, res) => {
+router.post('/', asyncHandler(async (req, res) => {
   const { supplier_id, lines } = req.body;
 
-  const supplier = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(Number(supplier_id));
+  const found = await query('SELECT * FROM suppliers WHERE id = $1', [Number(supplier_id)]);
+  const supplier = found.rows[0];
   if (!supplier) return res.status(400).json({ error: 'Fournisseur invalide' });
 
   if (!Array.isArray(lines) || lines.length === 0) {
@@ -53,79 +57,68 @@ router.post('/', (req, res) => {
     if (!Number.isInteger(qty) || qty <= 0) {
       return res.status(400).json({ error: 'Chaque ligne doit avoir une quantité entière positive' });
     }
-    const product = db.prepare('SELECT id FROM products WHERE id = ?').get(Number(line.product_id));
-    if (!product) return res.status(400).json({ error: 'Produit invalide dans les lignes' });
+    const product = await query('SELECT id FROM products WHERE id = $1', [Number(line.product_id)]);
+    if (!product.rows[0]) return res.status(400).json({ error: 'Produit invalide dans les lignes' });
   }
 
-  db.exec('BEGIN');
-  try {
-    const nextId = (db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS next FROM orders').get()).next;
+  const orderId = await withTransaction(async (q) => {
+    const next = await q('SELECT COALESCE(MAX(id), 0) + 1 AS next FROM orders');
     const year = new Date().getFullYear();
-    const reference = `CMD-${year}-${String(nextId).padStart(4, '0')}`;
+    const reference = `CMD-${year}-${String(next.rows[0].next).padStart(4, '0')}`;
 
-    const result = db.prepare('INSERT INTO orders (reference, supplier_id) VALUES (?, ?)').run(
-      reference,
-      supplier.id
+    const inserted = await q(
+      'INSERT INTO orders (reference, supplier_id) VALUES ($1, $2) RETURNING id',
+      [reference, supplier.id]
     );
 
-    const insertLine = db.prepare(
-      'INSERT INTO order_lines (order_id, product_id, quantity, unit_price) VALUES (?, ?, ?, ?)'
-    );
     for (const line of lines) {
-      const product = db.prepare('SELECT purchase_price FROM products WHERE id = ?').get(Number(line.product_id));
-      const unitPrice = line.unit_price != null ? Number(line.unit_price) : product.purchase_price;
-      insertLine.run(result.lastInsertRowid, Number(line.product_id), Number(line.quantity), unitPrice);
+      const product = await q('SELECT purchase_price FROM products WHERE id = $1', [Number(line.product_id)]);
+      const unitPrice = line.unit_price != null ? Number(line.unit_price) : product.rows[0].purchase_price;
+      await q(
+        'INSERT INTO order_lines (order_id, product_id, quantity, unit_price) VALUES ($1, $2, $3, $4)',
+        [inserted.rows[0].id, Number(line.product_id), Number(line.quantity), unitPrice]
+      );
     }
-    db.exec('COMMIT');
+    return inserted.rows[0].id;
+  });
 
-    res.status(201).json(getOrderWithLines(result.lastInsertRowid));
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-});
+  res.status(201).json(await getOrderWithLines(orderId));
+}));
 
 // Réceptionne une commande : le stock de chaque produit est incrémenté
 // et un mouvement d'entrée est créé pour garder la traçabilité
-router.post('/:id/receive', (req, res) => {
-  const order = getOrderWithLines(Number(req.params.id));
+router.post('/:id/receive', asyncHandler(async (req, res) => {
+  const order = await getOrderWithLines(Number(req.params.id));
   if (!order) return res.status(404).json({ error: 'Commande introuvable' });
   if (order.status !== 'PENDING') {
     return res.status(400).json({ error: 'Seule une commande en attente peut être réceptionnée' });
   }
 
-  db.exec('BEGIN');
-  try {
-    const updateStock = db.prepare('UPDATE products SET quantity = quantity + ? WHERE id = ?');
-    const insertMovement = db.prepare(
-      "INSERT INTO movements (product_id, type, quantity, reason) VALUES (?, 'IN', ?, ?)"
-    );
+  await withTransaction(async (q) => {
     for (const line of order.lines) {
-      updateStock.run(line.quantity, line.product_id);
-      insertMovement.run(line.product_id, line.quantity, `Réception commande ${order.reference}`);
+      await q('UPDATE products SET quantity = quantity + $1 WHERE id = $2', [line.quantity, line.product_id]);
+      await q(
+        "INSERT INTO movements (product_id, type, quantity, reason) VALUES ($1, 'IN', $2, $3)",
+        [line.product_id, line.quantity, `Réception commande ${order.reference}`]
+      );
     }
-    db.prepare(
-      "UPDATE orders SET status = 'RECEIVED', received_at = datetime('now') WHERE id = ?"
-    ).run(order.id);
-    db.exec('COMMIT');
+    await q("UPDATE orders SET status = 'RECEIVED', received_at = now() WHERE id = $1", [order.id]);
+  });
 
-    res.json(getOrderWithLines(order.id));
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
-  }
-});
+  res.json(await getOrderWithLines(order.id));
+}));
 
 // Annule une commande en attente
-router.post('/:id/cancel', (req, res) => {
-  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(Number(req.params.id));
+router.post('/:id/cancel', asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM orders WHERE id = $1', [Number(req.params.id)]);
+  const order = rows[0];
   if (!order) return res.status(404).json({ error: 'Commande introuvable' });
   if (order.status !== 'PENDING') {
     return res.status(400).json({ error: 'Seule une commande en attente peut être annulée' });
   }
 
-  db.prepare("UPDATE orders SET status = 'CANCELLED' WHERE id = ?").run(order.id);
-  res.json(getOrderWithLines(order.id));
-});
+  await query("UPDATE orders SET status = 'CANCELLED' WHERE id = $1", [order.id]);
+  res.json(await getOrderWithLines(order.id));
+}));
 
 export default router;

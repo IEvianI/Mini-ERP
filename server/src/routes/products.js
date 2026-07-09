@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import db from '../db.js';
+import { query } from '../db.js';
+import { asyncHandler, isUniqueViolation } from '../utils.js';
 
 const router = Router();
 
@@ -11,31 +12,31 @@ const SELECT_PRODUCT = `
 `;
 
 // Liste des produits, avec recherche et filtres optionnels
-router.get('/', (req, res) => {
+router.get('/', asyncHandler(async (req, res) => {
   const { search, category_id, low_stock } = req.query;
   const conditions = [];
   const params = [];
 
   if (search) {
-    conditions.push('(p.name LIKE ? OR p.sku LIKE ?)');
-    params.push(`%${search}%`, `%${search}%`);
+    params.push(`%${search}%`);
+    conditions.push(`(p.name ILIKE $${params.length} OR p.sku ILIKE $${params.length})`);
   }
   if (category_id) {
-    conditions.push('p.category_id = ?');
     params.push(Number(category_id));
+    conditions.push(`p.category_id = $${params.length}`);
   }
   if (low_stock === 'true') {
     conditions.push('p.quantity <= p.alert_threshold');
   }
 
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-  const rows = db.prepare(`${SELECT_PRODUCT} ${where} ORDER BY p.name`).all(...params);
+  const { rows } = await query(`${SELECT_PRODUCT} ${where} ORDER BY p.name`, params);
   res.json(rows);
-});
+}));
 
 // Export CSV du catalogue (séparateur ; pour Excel FR)
-router.get('/export/csv', (req, res) => {
-  const rows = db.prepare(`${SELECT_PRODUCT} ORDER BY p.sku`).all();
+router.get('/export/csv', asyncHandler(async (req, res) => {
+  const { rows } = await query(`${SELECT_PRODUCT} ORDER BY p.sku`);
 
   const escape = (value) => {
     const str = value == null ? '' : String(value);
@@ -54,13 +55,13 @@ router.get('/export/csv', (req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="produits.csv"');
   res.send(csv);
-});
+}));
 
-router.get('/:id', (req, res) => {
-  const row = db.prepare(`${SELECT_PRODUCT} WHERE p.id = ?`).get(Number(req.params.id));
-  if (!row) return res.status(404).json({ error: 'Produit introuvable' });
-  res.json(row);
-});
+router.get('/:id', asyncHandler(async (req, res) => {
+  const { rows } = await query(`${SELECT_PRODUCT} WHERE p.id = $1`, [Number(req.params.id)]);
+  if (!rows[0]) return res.status(404).json({ error: 'Produit introuvable' });
+  res.json(rows[0]);
+}));
 
 function validateProduct(body) {
   if (!body.sku || !String(body.sku).trim()) return 'La référence (SKU) est obligatoire';
@@ -73,76 +74,71 @@ function validateProduct(body) {
   return null;
 }
 
-router.post('/', (req, res) => {
+function productValues(b) {
+  return [
+    String(b.sku).trim(),
+    String(b.name).trim(),
+    b.description || null,
+    b.category_id || null,
+    b.supplier_id || null,
+    Number(b.purchase_price) || 0,
+    Number(b.sale_price) || 0,
+    Number(b.quantity) || 0,
+    Number(b.alert_threshold) || 0,
+  ];
+}
+
+router.post('/', asyncHandler(async (req, res) => {
   const error = validateProduct(req.body);
   if (error) return res.status(400).json({ error });
 
-  const b = req.body;
+  const values = productValues({ alert_threshold: 5, ...req.body });
   try {
-    const result = db.prepare(`
+    const { rows } = await query(`
       INSERT INTO products (sku, name, description, category_id, supplier_id, purchase_price, sale_price, quantity, alert_threshold)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      String(b.sku).trim(),
-      String(b.name).trim(),
-      b.description || null,
-      b.category_id || null,
-      b.supplier_id || null,
-      Number(b.purchase_price) || 0,
-      Number(b.sale_price) || 0,
-      Number(b.quantity) || 0,
-      Number(b.alert_threshold) || 5
-    );
-    const created = db.prepare(`${SELECT_PRODUCT} WHERE p.id = ?`).get(result.lastInsertRowid);
-    res.status(201).json(created);
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      RETURNING id
+    `, values);
+    const created = await query(`${SELECT_PRODUCT} WHERE p.id = $1`, [rows[0].id]);
+    res.status(201).json(created.rows[0]);
   } catch (err) {
-    if (String(err.message).includes('UNIQUE')) {
+    if (isUniqueViolation(err)) {
       return res.status(409).json({ error: 'Cette référence (SKU) existe déjà' });
     }
     throw err;
   }
-});
+}));
 
-router.put('/:id', (req, res) => {
+router.put('/:id', asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
-  const existing = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
-  if (!existing) return res.status(404).json({ error: 'Produit introuvable' });
+  const existing = await query('SELECT * FROM products WHERE id = $1', [id]);
+  if (!existing.rows[0]) return res.status(404).json({ error: 'Produit introuvable' });
 
-  const error = validateProduct({ ...existing, ...req.body });
+  const merged = { ...existing.rows[0], ...req.body };
+  const error = validateProduct(merged);
   if (error) return res.status(400).json({ error });
 
-  const b = { ...existing, ...req.body };
   try {
-    db.prepare(`
+    await query(`
       UPDATE products
-      SET sku = ?, name = ?, description = ?, category_id = ?, supplier_id = ?,
-          purchase_price = ?, sale_price = ?, quantity = ?, alert_threshold = ?
-      WHERE id = ?
-    `).run(
-      String(b.sku).trim(),
-      String(b.name).trim(),
-      b.description || null,
-      b.category_id || null,
-      b.supplier_id || null,
-      Number(b.purchase_price) || 0,
-      Number(b.sale_price) || 0,
-      Number(b.quantity) || 0,
-      Number(b.alert_threshold) || 0,
-      id
-    );
-    res.json(db.prepare(`${SELECT_PRODUCT} WHERE p.id = ?`).get(id));
+      SET sku = $1, name = $2, description = $3, category_id = $4, supplier_id = $5,
+          purchase_price = $6, sale_price = $7, quantity = $8, alert_threshold = $9
+      WHERE id = $10
+    `, [...productValues(merged), id]);
+    const { rows } = await query(`${SELECT_PRODUCT} WHERE p.id = $1`, [id]);
+    res.json(rows[0]);
   } catch (err) {
-    if (String(err.message).includes('UNIQUE')) {
+    if (isUniqueViolation(err)) {
       return res.status(409).json({ error: 'Cette référence (SKU) existe déjà' });
     }
     throw err;
   }
-});
+}));
 
-router.delete('/:id', (req, res) => {
-  const result = db.prepare('DELETE FROM products WHERE id = ?').run(Number(req.params.id));
-  if (result.changes === 0) return res.status(404).json({ error: 'Produit introuvable' });
+router.delete('/:id', asyncHandler(async (req, res) => {
+  const { rowCount } = await query('DELETE FROM products WHERE id = $1', [Number(req.params.id)]);
+  if (rowCount === 0) return res.status(404).json({ error: 'Produit introuvable' });
   res.status(204).end();
-});
+}));
 
 export default router;

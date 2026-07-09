@@ -2,8 +2,10 @@ import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import request from 'supertest';
 
-// Base SQLite en mémoire pour isoler les tests (à définir avant d'importer l'app)
-process.env.DB_PATH = ':memory:';
+// Base Postgres embarquée (PGlite) en mémoire pour isoler les tests
+// (à définir avant d'importer l'app)
+delete process.env.DATABASE_URL;
+process.env.PGLITE_MEMORY = '1';
 const { default: app } = await import('../src/app.js');
 
 let categoryId;

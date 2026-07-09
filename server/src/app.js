@@ -23,4 +23,10 @@ app.use('/api/movements', movementsRouter);
 app.use('/api/stats', statsRouter);
 app.use('/api/orders', ordersRouter);
 
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).json({ error: 'Erreur serveur' });
+});
+
 export default app;

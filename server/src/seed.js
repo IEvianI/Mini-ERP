@@ -1,33 +1,23 @@
-import db from './db.js';
+import { query, closeDb } from './db.js';
 
-// Vide les tables avant de re-seeder
-db.exec(`
-  DELETE FROM movements;
-  DELETE FROM products;
-  DELETE FROM suppliers;
-  DELETE FROM categories;
-  DELETE FROM sqlite_sequence WHERE name IN ('movements', 'products', 'suppliers', 'categories');
-`);
+// Vide les tables et remet les séquences à zéro avant de re-seeder
+await query('TRUNCATE movements, order_lines, orders, products, suppliers, categories RESTART IDENTITY CASCADE');
 
-const insertCategory = db.prepare('INSERT INTO categories (name) VALUES (?)');
 const categories = ['Périphériques', 'Composants', 'Stockage', 'Réseau', 'Câbles & connectique'];
-for (const name of categories) insertCategory.run(name);
+for (const name of categories) {
+  await query('INSERT INTO categories (name) VALUES ($1)', [name]);
+}
 
-const insertSupplier = db.prepare(
-  'INSERT INTO suppliers (name, email, phone, address) VALUES (?, ?, ?, ?)'
-);
 const suppliers = [
   ['TechDistrib', 'contact@techdistrib.fr', '01 42 55 63 21', '14 rue des Entrepreneurs, 75015 Paris'],
   ['Grossitek', 'commandes@grossitek.com', '04 78 12 90 45', '3 avenue Berthelot, 69007 Lyon'],
   ['InfoSupply', 'ventes@infosupply.fr', '02 40 71 33 08', '27 quai de la Fosse, 44000 Nantes'],
   ['Composants Express', 'pro@composants-express.fr', '05 61 24 87 56', '9 rue du Languedoc, 31000 Toulouse'],
 ];
-for (const s of suppliers) insertSupplier.run(...s);
+for (const s of suppliers) {
+  await query('INSERT INTO suppliers (name, email, phone, address) VALUES ($1, $2, $3, $4)', s);
+}
 
-const insertProduct = db.prepare(`
-  INSERT INTO products (sku, name, description, category_id, supplier_id, purchase_price, sale_price, quantity, alert_threshold)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-`);
 const products = [
   ['PER-0001', 'Clavier mécanique AZERTY', 'Switches rouges, rétroéclairage RGB', 1, 1, 45.9, 89.99, 24, 8],
   ['PER-0002', 'Souris sans fil ergonomique', 'Capteur 16000 DPI, autonomie 70h', 1, 1, 22.5, 49.99, 37, 10],
@@ -46,29 +36,37 @@ const products = [
   ['CAB-0002', 'Câble USB-C vers USB-C 1m', '100W Power Delivery', 5, 3, 3.8, 9.99, 4, 15],
   ['CAB-0003', 'Multiprise parafoudre 8 prises', 'Interrupteur, 2 ports USB', 5, 1, 12.5, 24.99, 21, 8],
 ];
-for (const p of products) insertProduct.run(...p);
+for (const p of products) {
+  await query(`
+    INSERT INTO products (sku, name, description, category_id, supplier_id, purchase_price, sale_price, quantity, alert_threshold)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+  `, p);
+}
 
 // Quelques mouvements récents pour alimenter l'historique et le dashboard
-const insertMovement = db.prepare(`
-  INSERT INTO movements (product_id, type, quantity, reason, created_at)
-  VALUES (?, ?, ?, ?, datetime('now', ?))
-`);
+// (le dernier élément est le décalage en jours dans le passé)
 const movements = [
-  [1, 'IN', 10, 'Réapprovisionnement fournisseur', '-9 days'],
-  [5, 'IN', 20, 'Réapprovisionnement fournisseur', '-9 days'],
-  [2, 'OUT', 5, 'Commande client #1042', '-8 days'],
-  [10, 'OUT', 12, 'Commande client #1043', '-7 days'],
-  [14, 'OUT', 8, 'Commande client #1043', '-7 days'],
-  [3, 'OUT', 4, 'Commande client #1044', '-6 days'],
-  [7, 'IN', 6, 'Réapprovisionnement fournisseur', '-5 days'],
-  [15, 'OUT', 10, 'Commande client #1045', '-4 days'],
-  [13, 'OUT', 2, 'Commande client #1046', '-4 days'],
-  [6, 'IN', 15, 'Réapprovisionnement fournisseur', '-3 days'],
-  [9, 'OUT', 3, 'Commande client #1047', '-2 days'],
-  [12, 'OUT', 2, 'Vente comptoir', '-1 days'],
-  [1, 'OUT', 4, 'Commande client #1048', '-1 days'],
-  [11, 'ADJUST', -1, 'Casse constatée en inventaire', '0 days'],
+  [1, 'IN', 10, 'Réapprovisionnement fournisseur', 9],
+  [5, 'IN', 20, 'Réapprovisionnement fournisseur', 9],
+  [2, 'OUT', 5, 'Commande client #1042', 8],
+  [10, 'OUT', 12, 'Commande client #1043', 7],
+  [14, 'OUT', 8, 'Commande client #1043', 7],
+  [3, 'OUT', 4, 'Commande client #1044', 6],
+  [7, 'IN', 6, 'Réapprovisionnement fournisseur', 5],
+  [15, 'OUT', 10, 'Commande client #1045', 4],
+  [13, 'OUT', 2, 'Commande client #1046', 4],
+  [6, 'IN', 15, 'Réapprovisionnement fournisseur', 3],
+  [9, 'OUT', 3, 'Commande client #1047', 2],
+  [12, 'OUT', 2, 'Vente comptoir', 1],
+  [1, 'OUT', 4, 'Commande client #1048', 1],
+  [11, 'ADJUST', -1, 'Casse constatée en inventaire', 0],
 ];
-for (const m of movements) insertMovement.run(...m);
+for (const m of movements) {
+  await query(`
+    INSERT INTO movements (product_id, type, quantity, reason, created_at)
+    VALUES ($1, $2, $3, $4, now() - make_interval(days => $5))
+  `, m);
+}
 
 console.log('Base de données initialisée avec les données de démonstration.');
+await closeDb();

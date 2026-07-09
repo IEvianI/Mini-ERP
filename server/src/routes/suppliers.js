@@ -1,24 +1,25 @@
 import { Router } from 'express';
-import db from '../db.js';
+import { query } from '../db.js';
+import { asyncHandler } from '../utils.js';
 
 const router = Router();
 
-router.get('/', (req, res) => {
-  const rows = db.prepare(`
-    SELECT s.*, COUNT(p.id) AS product_count
+router.get('/', asyncHandler(async (req, res) => {
+  const { rows } = await query(`
+    SELECT s.*, COUNT(p.id)::int AS product_count
     FROM suppliers s
     LEFT JOIN products p ON p.supplier_id = s.id
     GROUP BY s.id
     ORDER BY s.name
-  `).all();
+  `);
   res.json(rows);
-});
+}));
 
-router.get('/:id', (req, res) => {
-  const row = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(Number(req.params.id));
-  if (!row) return res.status(404).json({ error: 'Fournisseur introuvable' });
-  res.json(row);
-});
+router.get('/:id', asyncHandler(async (req, res) => {
+  const { rows } = await query('SELECT * FROM suppliers WHERE id = $1', [Number(req.params.id)]);
+  if (!rows[0]) return res.status(404).json({ error: 'Fournisseur introuvable' });
+  res.json(rows[0]);
+}));
 
 function parseSupplier(body) {
   const name = String(body.name || '').trim();
@@ -33,33 +34,34 @@ function parseSupplier(body) {
   };
 }
 
-router.post('/', (req, res) => {
+router.post('/', asyncHandler(async (req, res) => {
   const parsed = parseSupplier(req.body);
   if (parsed.error) return res.status(400).json({ error: parsed.error });
 
-  const result = db.prepare(
-    'INSERT INTO suppliers (name, email, phone, address) VALUES (?, ?, ?, ?)'
-  ).run(...parsed.values);
-  const created = db.prepare('SELECT * FROM suppliers WHERE id = ?').get(result.lastInsertRowid);
-  res.status(201).json({ ...created, product_count: 0 });
-});
+  const { rows } = await query(
+    'INSERT INTO suppliers (name, email, phone, address) VALUES ($1, $2, $3, $4) RETURNING *',
+    parsed.values
+  );
+  res.status(201).json({ ...rows[0], product_count: 0 });
+}));
 
-router.put('/:id', (req, res) => {
+router.put('/:id', asyncHandler(async (req, res) => {
   const id = Number(req.params.id);
   const parsed = parseSupplier(req.body);
   if (parsed.error) return res.status(400).json({ error: parsed.error });
 
-  const result = db.prepare(
-    'UPDATE suppliers SET name = ?, email = ?, phone = ?, address = ? WHERE id = ?'
-  ).run(...parsed.values, id);
-  if (result.changes === 0) return res.status(404).json({ error: 'Fournisseur introuvable' });
-  res.json(db.prepare('SELECT * FROM suppliers WHERE id = ?').get(id));
-});
+  const { rows, rowCount } = await query(
+    'UPDATE suppliers SET name = $1, email = $2, phone = $3, address = $4 WHERE id = $5 RETURNING *',
+    [...parsed.values, id]
+  );
+  if (rowCount === 0) return res.status(404).json({ error: 'Fournisseur introuvable' });
+  res.json(rows[0]);
+}));
 
-router.delete('/:id', (req, res) => {
-  const result = db.prepare('DELETE FROM suppliers WHERE id = ?').run(Number(req.params.id));
-  if (result.changes === 0) return res.status(404).json({ error: 'Fournisseur introuvable' });
+router.delete('/:id', asyncHandler(async (req, res) => {
+  const { rowCount } = await query('DELETE FROM suppliers WHERE id = $1', [Number(req.params.id)]);
+  if (rowCount === 0) return res.status(404).json({ error: 'Fournisseur introuvable' });
   res.status(204).end();
-});
+}));
 
 export default router;
