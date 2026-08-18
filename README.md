@@ -17,7 +17,7 @@ Application web de gestion de stocks : catalogue produits, mouvements de stock, 
 |---|---|
 | Frontend | React 19 + Vite, React Router |
 | Backend | Node.js / Express (fonctions serverless sur Vercel) |
-| Base de données | PostgreSQL — Supabase en production, [PGlite](https://pglite.dev) (Postgres embarqué) en local et pour les tests |
+| Base de données | PostgreSQL — Neon en production, [PGlite](https://pglite.dev) (Postgres embarqué) en local et pour les tests |
 | Tests | `node --test` + Supertest |
 
 ## Prérequis
@@ -57,9 +57,9 @@ Les tests d'intégration couvrent le CRUD produits, les règles de gestion des m
 
 ## Déploiement
 
-Le projet se déploie sur Vercel : le frontend est buildé depuis `client/`, l'API Express est exposée en fonction serverless (`api/index.js`), et les données vivent dans un Postgres managé (Supabase).
+Le projet se déploie sur Vercel : le frontend est buildé depuis `client/`, l'API Express est exposée en fonction serverless (`api/index.js`), et les données vivent dans un Postgres managé (Neon).
 
-1. Créer un projet Postgres (Supabase → chaîne « Transaction pooler »)
+1. Créer un projet Postgres (Neon → chaîne de connexion avec « Connection pooling » activé)
 2. Déclarer `DATABASE_URL` dans les variables d'environnement Vercel
 3. Déployer, puis initialiser les données : `DATABASE_URL=... npm run seed` depuis `server/`
 
